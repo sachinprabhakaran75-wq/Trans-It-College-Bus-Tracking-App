@@ -1,17 +1,16 @@
-const admin = require('firebase-admin');
-const serviceAccount = require('../firebase-service-account.json');
-
-if (!admin.apps.length) {
-  admin.initializeApp({
-    credential: admin.credential.cert(serviceAccount),
-  });
-}
+const admin = require('./firebaseAdmin');
 
 const db = admin.firestore();
+const testPassword = process.env.TEST_USER_PASSWORD;
+
+if (!testPassword || testPassword.length < 8) {
+  console.error('Set TEST_USER_PASSWORD (>= 8 chars) before running create_test_users.js');
+  process.exit(1);
+}
 
 const users = [
-  { email: 'student.test@transit.local', password: 'Test1234!', displayName: 'Test Student', role: 'student' },
-  { email: 'driver.test@transit.local', password: 'Test1234!', displayName: 'Test Driver', role: 'driver' },
+  { email: 'student.test@transit.local', password: testPassword, displayName: 'Test Student', role: 'student' },
+  { email: 'driver.test@transit.local', password: testPassword, displayName: 'Test Driver', role: 'driver' },
 ];
 
 async function upsertUser(u) {
@@ -22,7 +21,7 @@ async function upsertUser(u) {
       console.log('Found user:', u.email, 'uid=', userRecord.uid, '-> updating');
       await admin.auth().updateUser(userRecord.uid, { password: u.password, displayName: u.displayName });
     } catch (err) {
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/user-not-found') {
+      if (err.code === 'auth/user-not-found') {
         userRecord = await admin.auth().createUser({ email: u.email, password: u.password, displayName: u.displayName });
         console.log('Created user', u.email, 'uid=', userRecord.uid);
       } else {

@@ -1,6 +1,13 @@
 node_modules/
 .next/
+.turbo/
+*.log
 .env
+.env.*
+!.env.example
+!.env.local.example
 firebase-service-account.json
+*-firebase-adminsdk-*.json
+google-services.json
 .DS_Store
-*firebase*.json
+.copilot_download_dir.txt

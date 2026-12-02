@@ -1,29 +1,50 @@
 const admin = require('firebase-admin');
 const path = require('path');
 
-// Resolve service account from repo root (apps/driver cwd -> ../../firebase-service-account.json)
-const serviceAccountPath = path.resolve(process.cwd(), '..', '..', 'firebase-service-account.json');
-let serviceAccount;
-try {
-  serviceAccount = require(serviceAccountPath);
-} catch (e) {
-  console.error('Service account not found at', serviceAccountPath);
-}
-
-if (!admin.apps.length) {
-  if (serviceAccount) {
-    admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-  } else {
-    admin.initializeApp();
+function initAdminApp() {
+  if (admin.apps.length) return admin.app();
+  const envJson = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (envJson) {
+    const parsed = JSON.parse(envJson);
+    return admin.initializeApp({ credential: admin.credential.cert(parsed) });
+  }
+  const serviceAccountPath = path.resolve(process.cwd(), '..', '..', 'firebase-service-account.json');
+  try {
+    const serviceAccount = require(serviceAccountPath);
+    return admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
+  } catch (e) {
+    return admin.initializeApp();
   }
 }
 
+initAdminApp();
 const db = admin.firestore();
+
+async function verifyAdminRequest(req) {
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    return { status: 401, error: 'Missing Authorization Bearer token' };
+  }
+  try {
+    const decoded = await admin.auth().verifyIdToken(match[1], true);
+    if (decoded.admin !== true && decoded.role !== 'admin') {
+      return { status: 403, error: 'Forbidden: Administrator privileges required' };
+    }
+    return { decoded };
+  } catch (err) {
+    return { status: 401, error: 'Invalid or expired authentication token' };
+  }
+}
 
 export default async function handler(req, res) {
   try {
+    const authCheck = await verifyAdminRequest(req);
+    if (authCheck.error) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+
     if (req.method === 'GET') {
-      // list users (first 1000)
       const list = await admin.auth().listUsers(1000);
       const users = await Promise.all(
         list.users.map(async (u) => {
@@ -42,26 +63,27 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      // revoke tokens: body { uid }
-      const { uid } = req.body;
-      if (!uid) return res.status(400).json({ error: 'uid required' });
+      const { uid } = req.body || {};
+      if (!uid || typeof uid !== 'string') return res.status(400).json({ error: 'uid required' });
       await admin.auth().revokeRefreshTokens(uid);
       return res.status(200).json({ ok: true });
     }
 
     if (req.method === 'DELETE') {
-      // delete user: body { uid }
-      const { uid } = req.body;
-      if (!uid) return res.status(400).json({ error: 'uid required' });
+      const { uid } = req.body || {};
+      if (!uid || typeof uid !== 'string') return res.status(400).json({ error: 'uid required' });
+      if (uid === authCheck.decoded.uid) {
+        return res.status(400).json({ error: 'Cannot delete currently authenticated admin account' });
+      }
       await admin.auth().deleteUser(uid);
       await db.collection('users').doc(uid).delete().catch(() => {});
       return res.status(200).json({ ok: true });
     }
 
     res.setHeader('Allow', ['GET', 'POST', 'DELETE']);
-    res.status(405).end(`Method ${req.method} Not Allowed`);
+    return res.status(405).end(`Method ${req.method} Not Allowed`);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: 'Internal server error' });
   }
 }

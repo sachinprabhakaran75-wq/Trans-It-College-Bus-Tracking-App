@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { initFirebase } from '../firebaseClient';
-import { getAuth } from 'firebase/auth';
-import { getFirestore, collection, query, where, orderBy, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
+import { getAuth, signOut } from 'firebase/auth';
+import { getFirestore, collection, query, where, orderBy, onSnapshot, addDoc, deleteDoc, doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 export default function DriverCommunityPage() {
     const router = useRouter();
@@ -13,13 +13,31 @@ export default function DriverCommunityPage() {
     const [loading, setLoading] = useState(true);
     const scrollRef = useRef(null);
 
-    // Auth Check
+    // Auth Check (Driver/Admin role required)
     useEffect(() => {
         initFirebase();
         const auth = getAuth();
-        const unsubscribe = auth.onAuthStateChanged((u) => {
-            if (u) setUser(u);
-            else router.push('/auth/signin');
+        const db = getFirestore();
+        const unsubscribe = auth.onAuthStateChanged(async (u) => {
+            if (!u) {
+                router.push('/auth/signin');
+                return;
+            }
+            try {
+                const tokenResult = await u.getIdTokenResult();
+                const claimRole = tokenResult?.claims?.role;
+                const snap = await getDoc(doc(db, 'users', u.uid));
+                const profileRole = snap.exists() ? snap.data()?.role : null;
+                const effectiveRole = claimRole || profileRole;
+                if (effectiveRole !== 'driver' && effectiveRole !== 'admin' && tokenResult?.claims?.admin !== true) {
+                    await signOut(auth);
+                    router.push('/auth/signin');
+                    return;
+                }
+                setUser(u);
+            } catch {
+                router.push('/auth/signin');
+            }
         });
         return () => unsubscribe();
     }, []);

@@ -1,0 +1,80 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function userRole() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
+        userRole() == 'admin'
+      );
+    }
+
+    function isDriverOrAdmin() {
+      return isAdmin() || (
+        isSignedIn() && (
+          request.auth.token.role == 'driver' ||
+          userRole() == 'driver'
+        )
+      );
+    }
+
+    // User profiles: owner can create student/driver self-profile (never admin), cannot escalate role on update
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid) &&
+        request.resource.data.role in ['student', 'driver'];
+      allow update: if (
+        isOwner(uid) &&
+        (!('role' in request.resource.data) || request.resource.data.role == resource.data.role)
+      ) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Bus GPS tracking: authenticated users can read, only drivers/admins can update
+    match /tracking/{busNumber} {
+      allow read: if isSignedIn();
+      allow write: if isDriverOrAdmin();
+    }
+
+    // Student QR boardings: students create/read their own; drivers/admins can read
+    match /boardings/{boardingId} {
+      allow read: if isDriverOrAdmin() || (isSignedIn() && resource.data.studentId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.studentId == request.auth.uid;
+      allow update: if isDriverOrAdmin() || (
+        isSignedIn() &&
+        resource.data.studentId == request.auth.uid &&
+        request.resource.data.studentId == resource.data.studentId
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Bus community posts: authenticated users read/create own; only drivers/admins can pin; author or driver/admin can delete
+    match /posts/{postId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.authorId == request.auth.uid &&
+        (request.resource.data.isPinned == false || isDriverOrAdmin());
+      allow update: if isDriverOrAdmin();
+      allow delete: if isDriverOrAdmin() || (isSignedIn() && resource.data.authorId == request.auth.uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

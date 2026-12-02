@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { initFirebase } from '../firebaseClient';
 import { getAuth, signOut } from 'firebase/auth';
-import { getFirestore, doc, setDoc, deleteDoc, getDocs, serverTimestamp, onSnapshot, collection, query, where } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, getDocs, serverTimestamp, onSnapshot, collection, query, where } from 'firebase/firestore';
 
 export default function DriverDashboard() {
     const router = useRouter();
@@ -51,16 +51,32 @@ export default function DriverDashboard() {
         return () => unsubscribe();
     }, [busNumber, user]);
 
-    // Init Firebase & Auth Check
+    // Init Firebase & Auth Check (Driver/Admin role required)
     useEffect(() => {
         initFirebase();
         db.current = getFirestore();
         const auth = getAuth();
-        const unsubscribe = auth.onAuthStateChanged((u) => {
+        const unsubscribe = auth.onAuthStateChanged(async (u) => {
             if (!u) {
                 router.replace('/auth/signin');
-            } else {
+                return;
+            }
+            try {
+                const tokenResult = await u.getIdTokenResult();
+                const claimRole = tokenResult?.claims?.role;
+                const snap = await getDoc(doc(db.current, 'users', u.uid));
+                const profileRole = snap.exists() ? snap.data()?.role : null;
+                const effectiveRole = claimRole || profileRole;
+                if (effectiveRole !== 'driver' && effectiveRole !== 'admin' && tokenResult?.claims?.admin !== true) {
+                    await signOut(auth);
+                    alert('Access denied: Driver privileges required.');
+                    router.replace('/auth/signin');
+                    return;
+                }
                 setUser(u);
+            } catch (err) {
+                console.error('Driver role check failed:', err);
+                router.replace('/auth/signin');
             }
         });
         return () => unsubscribe();

@@ -3,7 +3,7 @@ import { useRouter } from 'next/router';
 import { AuthPortal, AnimatedBackground } from '@transit/ui';
 import { initFirebase } from '../../firebaseClient';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, setDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc } from 'firebase/firestore';
 
 export default function SignIn() {
   const router = useRouter();
@@ -17,16 +17,25 @@ export default function SignIn() {
       if (type === 'google') {
         const provider = new GoogleAuthProvider();
         const cred = await signInWithPopup(auth, provider);
-        // Create user doc if not exists (merge: true handles existing silently)
-        await setDoc(doc(db, 'users', cred.user.uid), {
-          displayName: cred.user.displayName,
-          email: cred.user.email,
-          role: 'driver',
-          lastLogin: Date.now(),
-        }, { merge: true });
+        const userRef = doc(db, 'users', cred.user.uid);
+        const existing = await getDoc(userRef);
+        if (!existing.exists()) {
+          await setDoc(userRef, {
+            displayName: cred.user.displayName,
+            email: cred.user.email,
+            role: 'driver',
+            lastLogin: Date.now(),
+          });
+        } else {
+          await setDoc(userRef, { lastLogin: Date.now() }, { merge: true });
+        }
       } else if (type === 'signin') {
         await signInWithEmailAndPassword(auth, email, password);
       } else {
+        if (!password || password.length < 8) {
+          alert('Password must be at least 8 characters long.');
+          return;
+        }
         const cred = await createUserWithEmailAndPassword(auth, email, password);
         await updateProfile(cred.user, { displayName });
         await setDoc(doc(db, 'users', cred.user.uid), {

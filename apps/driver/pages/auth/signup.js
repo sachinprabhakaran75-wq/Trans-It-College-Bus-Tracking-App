@@ -11,6 +11,10 @@ export default function SignUp() {
 
   async function handleSubmit({ displayName, email, password }) {
     try {
+      if (!password || password.length < 8) {
+        alert('Password must be at least 8 characters long.');
+        return;
+      }
       const auth = getAuth();
       const db = getFirestore();
       const cred = await createUserWithEmailAndPassword(auth, email, password);
