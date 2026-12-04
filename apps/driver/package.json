@@ -8,7 +8,7 @@
     "start": "next start"
   },
   "dependencies": {
-    "firebase": "^9.22.1",
+    "firebase": "^13.4.0",
     "leaflet": "^1.9.4",
     "next": "13.4.12",
     "react": "18.2.0",
